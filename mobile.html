@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mon Buzzer</title>
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background-color: #0f172a;
+        color: #f1f5f9;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        text-align: center;
+      }
+      .container {
+        width: 100%;
+        max-width: 500px;
+        padding: 20px;
+        box-sizing: border-box;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+      }
+      .input {
+        flex: 1;
+        padding: 12px;
+        border: none;
+        border-radius: 8px;
+        background-color: #1e293b;
+        color: #f1f5f9;
+        font-size: 16px;
+      }
+      .input::placeholder {
+        color: #64748b;
+      }
+      .btn {
+        padding: 12px 24px;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 16px;
+        font-weight: bold;
+        transition: background-color 0.2s;
+        flex-shrink: 0;
+      }
+      .join {
+        background-color: #2563eb;
+        color: white;
+      }
+      .join:hover {
+        background-color: #1d4ed8;
+      }
+      .buzz-btn {
+        width: 100%;
+        height: 200px;
+        font-size: 48px;
+        background-color: #ef4444;
+        color: white;
+      }
+      .buzz-btn:disabled {
+        background-color: #444;
+        cursor: not-allowed;
+      }
+      .status {
+        margin-top: 20px;
+        padding: 12px;
+        background-color: #1f2937;
+        border-radius: 8px;
+        color: #94a3b8;
+      }
+      .hint {
+        font-size: 14px;
+        margin-top: 10px;
+        color: #64748b;
+      }
+      .center {
+        text-align: center;
+      }
+      .pill {
+        display: inline-block;
+        padding: 4px 10px;
+        background: #1f2937;
+        border-radius: 20px;
+        font-size: 12px;
+        color: #475569;
+        margin-top: 20px;
+      }
+      .score-board { margin-top: 20px; }
+      .score-board h3 { margin-bottom: 5px; }
+      .score-board ul { list-style: none; padding: 0; }
+      .score-board li { background: #1f2937; padding: 8px 12px; border-radius: 8px; margin-bottom: 5px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div id="join-form">
+        <h1>Buzzer</h1>
+        <div class="row">
+          <input id="room" class="input" placeholder="Code salle" />
+          <input id="name" class="input" placeholder="Votre nom" />
+          <button id="join" class="btn join">Rejoindre</button>
+        </div>
+        <button id="buzz" class="btn buzz-btn">GROS BOUTON ROUGE</button>
+        <div id="status" class="status">Entrez une salle et un nom pour rejoindre.</div>
+        <div id="score-board" class="score-board"></div>
+        <div class="center">
+          <span class="pill hint">Python · Sanic · Redis</span>
+        </div>
+      </div>
+    </div>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const els = { room: $('room'), name: $('name'), join: $('join'), buzz: $('buzz'), status: $('status'), scoreBoard: $('score-board') };
+      let ws, me = { id: '', name: '' }, room = '';
+
+      function buzz() {
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audioContext.createOscillator();
+        const gainNode = audioContext.createGain();
+        oscillator.type = 'sawtooth';
+        oscillator.frequency.setValueAtTime(220, audioContext.currentTime);
+        oscillator.connect(gainNode);
+        gainNode.connect(audioContext.destination);
+        oscillator.start();
+        gainNode.gain.exponentialRampToValueAtTime(0.00001, audioContext.currentTime + 0.5);
+        oscillator.stop(audioContext.currentTime + 0.5);
+      }
+
+      function reset() {
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audioContext.createOscillator();
+        const gainNode = audioContext.createGain();
+        oscillator.type = 'triangle';
+        oscillator.frequency.setValueAtTime(880, audioContext.currentTime);
+        oscillator.connect(gainNode);
+        gainNode.connect(audioContext.destination);
+        oscillator.start();
+        oscillator.stop(audioContext.currentTime + 0.1);
+      }
+
+      function updateScoreBoard(scores) {
+          let html = '';
+          const sortedScores = Object.entries(scores).sort(([, a], [, b]) => b - a);
+
+          if(sortedScores.length > 0){
+             html += '<h3>Classement</h3>';
+          }
+
+          html += '<ul>';
+          sortedScores.forEach(([name, score]) => {
+              html += `<li>${name}: ${score} points</li>`;
+          });
+          html += '</ul>';
+          els.scoreBoard.innerHTML = html;
+      }
+
+      function uid(){ return Math.random().toString(36).slice(2, 10); }
+      me.id = localStorage.getItem('buzzer_uid') || uid();
+      localStorage.setItem('buzzer_uid', me.id);
+
+      function setStatus(msg){ els.status.textContent = msg || ''; }
+      function lockUI(locked){ els.buzz.disabled = locked; }
+
+      function connect(){
+        room = (els.room.value || '').trim().toUpperCase();
+        me.name = (els.name.value || '').trim() || 'Joueur';
+        if(!room){ return setStatus('Entrez un code de salle.'); }
+        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const url = `${proto}://${location.host}/ws?room=${encodeURIComponent(room)}&id=${encodeURIComponent(me.id)}&name=${encodeURIComponent(me.name)}`;
+        if(ws) try { ws.close(); } catch(e) {}
+        ws = new WebSocket(url);
+
+        ws.onopen = () => {
+          setStatus(`Connecté à la salle ${room}.`);
+          lockUI(false);
+        };
+        ws.onmessage = (ev) => {
+          try { var msg = JSON.parse(ev.data); } catch(e){ return; }
+          if(msg.type === 'locked'){
+            const who = msg.by?.name || 'Inconnu';
+            setStatus(`🔒 Buzz verrouillé par ${who}.`);
+            lockUI(true);
+            if(msg.by?.id === me.id){
+              navigator.vibrate?.([60, 30, 60]);
+              buzz();
+            }
+          } else if(msg.type === 'locked_already_buzz'){
+            setStatus(`🔒 Allons, allons, attends 10 secondes :p`);
+            lockUI(true);
+          } else if(msg.type === 'soft_reset'){
+            lockUI(false);
+          } else if(msg.type === 'reset'){
+            setStatus('🔓 Réinitialisé. À vos buzzers !');
+            lockUI(false);
+          } else if(msg.type === 'joined'){
+            if(msg.welcome){ setStatus(`Bienvenue ${me.name} dans ${room} ✨`); }
+            ws.send(JSON.stringify({type: 'init_score', player_name: me.name}));
+
+          } else if(msg.type === 'score_update'){
+            updateScoreBoard(msg.scores);
+          }
+        };
+        ws.onclose = () => { setStatus('Déconnecté.'); lockUI(true); };
+        ws.onerror = () => { setStatus('Erreur de connexion.'); };
+      }
+
+      els.join.onclick = connect;
+      els.buzz.onclick = () => {
+        if(ws && ws.readyState===1){ ws.send(JSON.stringify({ type: 'buzz' })); }
+      };
+
+      ['room','name'].forEach(k=>{
+        els[k].addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ connect(); } });
+      });
+
+    </script>
+  </body>
+</html>

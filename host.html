@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Buzzer - Animateur</title>
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background-color: #0f172a;
+        color: #f1f5f9;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        min-height: 100vh;
+      }
+      .container {
+        width: 100%;
+        max-width: 600px;
+        padding: 20px;
+        box-sizing: border-box;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 20px;
+      }
+      .input {
+        flex: 1;
+        padding: 12px;
+        border: none;
+        border-radius: 8px;
+        background-color: #1e293b;
+        color: #f1f5f9;
+        font-size: 16px;
+      }
+      .input::placeholder {
+        color: #64748b;
+      }
+      .btn {
+        padding: 12px 24px;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 16px;
+        font-weight: bold;
+        transition: background-color 0.2s;
+        flex-shrink: 0;
+      }
+      .connect {
+        background-color: #2563eb;
+        color: white;
+      }
+      .connect:hover {
+        background-color: #1d4ed8;
+      }
+      .reset {
+        background-color: #1f2937;
+        color: #94a3b8;
+      }
+      .reset:disabled {
+        background-color: #444;
+        cursor: not-allowed;
+      }
+      .list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 20px;
+        background-color: #1e293b;
+        padding: 15px;
+        border-radius: 8px;
+      }
+      .item {
+        background-color: #334155;
+        padding: 12px;
+        border-radius: 6px;
+        font-weight: 600;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .item:first-child {
+        background-color: #0f172a;
+        border: 2px solid #ef4444;
+        color: #f1f5f9;
+      }
+      .item .btn {
+          padding: 8px 16px;
+          font-size: 14px;
+          background-color: #22c55e;
+          color: white;
+      }
+      .item .btn:hover {
+          background-color: #16a34a;
+      }
+      .muted {
+        color: #64748b;
+        font-size: 14px;
+      }
+      .pill {
+        display: inline-block;
+        padding: 4px 10px;
+        background: #1f2937;
+        border-radius: 20px;
+        font-size: 12px;
+        color: #475569;
+        margin-top: 20px;
+      }
+      @keyframes pulse {
+        0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+        70% { transform: scale(1.05); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+        100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Panel de l'animateur</h1>
+      <div class="row">
+        <input id="room" class="input" placeholder="Code salle" />
+        <button id="connect" class="btn connect">Connecter</button>
+      </div>
+      <div class="row">
+        <button id="reset" class="btn reset" disabled>Réinitialiser buzz</button>
+        <button id="reset_scores" class="btn reset" disabled>Réinitialiser scores</button>
+      </div>
+      <div class="list" id="buzzes"></div>
+      <div id="score-board" class="list"></div>
+      <div id="status" class="muted"></div>
+      <div><span class="pill">Animateur</span></div>
+    </div>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const els = { room: $('room'), connect: $('connect'), reset: $('reset'), resetScores: $('reset_scores'), list: $('buzzes'), status: $('status'), scoreBoard: $('score-board') };
+      let ws, room='';
+      function setStatus(t){ els.status.textContent = t||''; }
+      function addItem(text, player_name){
+          const d=document.createElement('div');
+          d.className='item';
+          d.innerHTML=`<div>${text}</div>`;
+          if(player_name){
+              const scoreBtn = document.createElement('button');
+              scoreBtn.textContent = '+1 point';
+              scoreBtn.className = 'btn';
+              scoreBtn.onclick = () => {
+                  if(ws && ws.readyState===1){
+                      ws.send(JSON.stringify({type: 'add_score', player_name: player_name}));
+                  }
+              };
+              d.appendChild(scoreBtn);
+          }
+          els.list.prepend(d);
+
+          if (els.list.children.length > 6) {
+              els.list.lastElementChild.remove();
+          }
+      }
+
+      function updatePlayerScore(player_name, value) {
+          if (ws && ws.readyState === 1) {
+            if (value >= 0) {
+              ws.send(JSON.stringify({type: 'add_score', player_name: player_name}));
+            }
+            else {
+                ws.send(JSON.stringify({type: 'rem_score', player_name: player_name}));
+            }
+          } else {
+              console.error("WebSocket non connecté ou prêt.");
+          }
+      }
+
+      function updateScoreBoard(scores) {
+          let html = '<h3>Scores</h3>';
+          const sortedScores = Object.entries(scores).sort(([, a], [, b]) => b - a);
+
+          if(sortedScores.length === 0) {
+              els.scoreBoard.innerHTML = '<div class="muted">Aucun score pour le moment.</div>';
+              return;
+          }
+
+          sortedScores.forEach(([name, score]) => {
+              html += `
+              <li>
+                    <div class="score-item">
+                        <div class="item">
+                            <span>${name}: ${score} points</span>
+                            <button class="btn" onclick="updatePlayerScore('${name}', -1)">-1</button>
+                            <button class="btn" onclick="updatePlayerScore('${name}', 1)">+1</button>
+                        </div>
+                    </div>
+                </li>
+              `;
+          });
+          els.scoreBoard.innerHTML = html;
+      }
+
+      function connect(){
+        room = (els.room.value||'').trim().toUpperCase(); if(!room) return setStatus('Entrez un code de salle.');
+        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const url = `${proto}://${location.host}/ws?room=${encodeURIComponent(room)}&id=host&name=Animateur&host=1`;
+        if(ws) try { ws.close(); } catch(e) {}
+        ws = new WebSocket(url);
+        ws.onopen = ()=>{ setStatus(`Connecté à ${room}`); els.reset.disabled=false; els.resetScores.disabled=false; };
+        ws.onclose = ()=>{ setStatus('Déconnecté.'); els.reset.disabled=true; els.resetScores.disabled=true; };
+        ws.onmessage = (ev)=>{
+          try { var msg = JSON.parse(ev.data); } catch(e){ return; }
+          if(msg.type==='locked'){
+            addItem(`🔔 ${msg.by.name} a buzzé en premier !`, msg.by.name);
+          } else if(msg.type==='joined'){
+            addItem(`👋 ${msg.user.name} a rejoint`);
+          } else if(msg.type === 'score_update'){
+            updateScoreBoard(msg.scores);
+          }
+        };
+      }
+      els.connect.onclick = connect;
+      els.reset.onclick = ()=>{ if(ws && ws.readyState===1) ws.send(JSON.stringify({type:'reset'})); };
+      els.resetScores.onclick = ()=>{ if(ws && ws.readyState===1) ws.send(JSON.stringify({type:'reset_scores'})); };
+    </script>
+  </body>
+</html>
